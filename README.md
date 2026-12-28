@@ -16,7 +16,7 @@ cd bloodline
 ./bloodline /path/to/your/repo -o skyline.mp4
 ```
 
-The first run downloads Python dependencies via uv. Use a complete local clone with commits. Choose a new output filename each time. The default is a silent square H.264 MP4 at 1080p and 30 fps. For a faster preview or a custom title, try
+The first run downloads Python dependencies via uv. Use a complete local clone with commits. The default output is `city.mp4` in the current directory. Existing files are never overwritten. The default is a silent square H.264 MP4 at 1080p and 30 fps. For a faster preview or a custom title, try
 
 ```sh
 ./bloodline . --name aeither/bloodline --seconds 6 --size 540 -o preview.mp4
@@ -37,6 +37,7 @@ The film opens on the final city, then rewinds. Time follows file changes, so a 
 ```sh
 (cd city && blood check && blood test && blood lint)
 uv run --python 3.12 python -m unittest
+./smoke.sh  # requires a Git checkout and ffprobe alongside FFmpeg
 ```
 
 [MIT](LICENSE)
