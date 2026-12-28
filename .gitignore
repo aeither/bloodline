@@ -1,0 +1,6 @@
+.work/
+__pycache__/
+*.mp4
+.venv/
+.ruff_cache/
+LAUNCH.md

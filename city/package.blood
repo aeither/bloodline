@@ -1,0 +1,5 @@
+Package {
+    name: "city"
+    version: "0.1.0"
+    entry: "city.main"
+}

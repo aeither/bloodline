@@ -1,0 +1,102 @@
+namespace city
+
+// A space-filling curve keeps lexically adjacent paths in the same blocks.
+priv fn lot(index: u64, side: u64) -> str {
+    let x: u64 = 0
+    let y: u64 = 0
+    let t = index
+    let s: u64 = 1
+    while s < side {
+        let rx = (t / 2) % 2
+        let ry = (rx + t) % 2
+        if ry == 0 {
+            if rx == 1 {
+                x = s - 1 - x
+                y = s - 1 - y
+            }
+            let tmp = x
+            x = y
+            y = tmp
+        }
+        x += s * rx
+        y += s * ry
+        t /= 4
+        s *= 2
+    }
+    "$x $y"
+}
+
+priv fn timeline(data: str) -> str {
+    let rows = data.lines()
+    let unique = Set.new<str>()
+    let paths: Vec<str> = []
+    for row in rows {
+        if row.starts_with(":") {
+            let path = row.split("\t")[1].clone()
+            if unique.insert(path.clone()) { paths.push(path.clone()) }
+        }
+    }
+    paths.sort()
+    let side: u64 = 1
+    while side * side < paths.len() { side *= 2 }
+    let ids = Map.new<str,u64>()
+    let sizes = Vec.filled<i64>(paths.len(), 0)
+    let out = ""
+    for i in 0..paths.len() {
+        let path = paths[i].clone()
+        ids.insert(path.clone(), i)
+        let district = path.split("/")[0].clone()
+        out.push("L ${lot(i, side)} $district\n")
+    }
+    let removed = Set.new<str>()
+    let commit: u64 = 0
+    for row in rows {
+        if row.starts_with("@") {
+            commit += 1
+            out.push("C $commit ${row[1..row.len()]}\n")
+            removed = Set.new<str>()
+        } else if row.starts_with(":") {
+            let raw = row.split("\t")
+            if raw[0].ends_with(" D") { let _ = removed.insert(raw[1].clone()) }
+        } else if !row.is_empty() {
+            let fields = row.split("\t")
+            if fields.len() != 3 { continue }
+            let i = ids.get(fields[2]) ?? paths.len()
+            if i == paths.len() { continue }
+            let added = std.num.parse_i64(fields[0]) ?? 0
+            let deleted = std.num.parse_i64(fields[1]) ?? 0
+            sizes[i] = std.num.max(0, sizes[i] + added - deleted)
+            if removed.contains(fields[2]) {
+                sizes[i] = 0
+                out.push("E $i -1\n")
+            } else {
+                out.push("E $i ${sizes[i]}\n")
+            }
+        }
+    }
+    out
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let data = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+        std.sys.Stdio.write_out(timeline(data))?
+    }
+}
+
+test "stable lots and deletion" {
+    assert lot(3, 2) == "1 0"
+    assert timeline("@a\n:x A\tf\n2\t0\tf\n@b\n:x D\tf\n2\t0\tf\n") == "L 0 0 f\nC 1 a\nE 0 2\nC 2 b\nE 0 -1\n"
+}
+
+test "paths with spaces, binary changes and re-creation" {
+    let events = timeline("@a\n:x A\ta b\n3\t0\ta b\n@b\n:x M\ta b\n1\t2\ta b\n@c\n:x D\ta b\n0\t2\ta b\n@d\n:x A\ta b\n-\t-\ta b\n")
+    assert events == "L 0 0 a b\nC 1 a\nE 0 3\nC 2 b\nE 0 2\nC 3 c\nE 0 -1\nC 4 d\nE 0 0\n"
+}
+
+test "each lot is unique across a district" {
+    let seen = Set.new<str>()
+    for i in 0..256 {
+        assert seen.insert(lot(i, 16))
+    }
+}
