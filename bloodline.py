@@ -11,7 +11,9 @@ import moderngl as gl
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
+from benchmark import measure
 from history import HistoryError, extract
+from titles import Titles
 
 ROOT = Path(__file__).resolve().parent
 FPS = 30
@@ -47,7 +49,10 @@ def smooth(x):
 
 
 class Film:
-    def __init__(self, data, name, size):
+    def __init__(self, data, name, size, stats=None):
+        self.stats = stats
+        if stats:
+            self.titles = Titles(size)
         self.name, self.size = name, size
         self.lots = []
         self.events = []
@@ -75,8 +80,13 @@ class Film:
         self.n = len(a)
         self.buf = np.zeros((self.n, 7), "f4")
         self.buf[:, :2] = pos
+        palette = (
+            ["ef1534", "c6072a", "ff3a41", "a60a21", "ff1230", "fb5162"]
+            if stats
+            else PALETTE
+        )
         self.buf[:, 4:] = (
-            np.array([list(bytes.fromhex(c)) for c in PALETTE])[a[:, 2] % len(PALETTE)]
+            np.array([list(bytes.fromhex(c)) for c in palette])[a[:, 2] % len(palette)]
             / 255
         )
         ctx = gl.create_standalone_context(require=330)
@@ -87,6 +97,7 @@ class Film:
             vertex_shader=(ROOT / "tower.vert").read_text(),
             fragment_shader=(ROOT / "tower.frag").read_text(),
         )
+        self.prog["crimson"].value = bool(stats)
         self.instances = ctx.buffer(self.buf)
         self.vao = ctx.vertex_array(
             self.prog,
@@ -128,14 +139,17 @@ class Film:
         self.buf[:, 3] = np.exp(-age * 60)
         self.instances.write(self.buf)
         a = 0.49 + 0.79 * math.sin(math.pi * t) ** 2
-        e = 0.54 - 0.36 * math.sin(math.pi * t) ** 4
+        e = (0.64 if self.stats else 0.54) - (0.46 if self.stats else 0.36) * math.sin(
+            math.pi * t
+        ) ** 4
         width = self.span * (1.28 - 0.87 * math.sin(math.pi * t) ** 4)
         self.prog["camera"].value = (a, e, width)
         self.prog["focus"].value = tuple(
             self.center
             + np.array([0.055, 0.025]) * self.span * math.sin(math.pi * t) ** 4
         )
-        self.fbo.clear(0.018, 0.035, 0.086, 1, depth=1)
+        bg = (8, 5, 7) if self.stats else (6, 12, 29)
+        self.fbo.clear(*(v / 255 for v in bg), 1, depth=1)
         self.vao.render(instances=self.n)
         s = self.size
         im = (
@@ -151,15 +165,19 @@ class Film:
         im = ImageChops.add(im, glow.point(lambda x: x * 0.36))
         # Keep the typography clear even as the lens passes over rooftops.
         mask = Image.new("L", (1, s))
+        top, bottom = (0.18, 0.76) if self.stats else (0.13, 0.825)
         mask.putdata(
             [
-                round(255 * smooth(min((i / s - 0.13) * 7, (0.825 - i / s) * 8)))
+                round(255 * smooth(min((i / s - top) * 7, (bottom - i / s) * 8)))
                 for i in range(s)
             ]
         )
-        im = Image.composite(
-            im, Image.new("RGB", im.size, (6, 12, 29)), mask.resize(im.size)
-        )
+        im = Image.composite(im, Image.new("RGB", im.size, bg), mask.resize(im.size))
+        if self.stats:
+            self.titles.paint(
+                im, self.name, self.stats, t, alive.sum(), commit, progress
+            )
+            return im
         draw = ImageDraw.Draw(im)
 
         def label(x, y, msg, k, col="#f4f8ff", anchor="la"):
@@ -213,6 +231,11 @@ def main():
     parser.add_argument("-o", "--output", type=Path, default=Path("city.mp4"))
     parser.add_argument("--name")
     parser.add_argument(
+        "--benchmark",
+        action="store_true",
+        help="Measure the Blood engine and render the crimson benchmark cut",
+    )
+    parser.add_argument(
         "--seconds", type=int, default=15, choices=range(3, 61), metavar="3-60"
     )
     parser.add_argument(
@@ -230,8 +253,13 @@ def main():
                 cwd=ROOT / "city",
                 check=True,
             )
-            data = subprocess.check_output([binary], input=log).decode()
-        film = Film(data, args.name or args.repo.resolve().name, args.size)
+            stats = None
+            if args.benchmark:
+                raw, stats = measure(binary, log)
+            else:
+                raw = subprocess.check_output([binary], input=log)
+            data = raw.decode()
+        film = Film(data, args.name or args.repo.resolve().name, args.size, stats)
         with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
             movie = Path(tmp) / "out.mp4"
             with subprocess.Popen(
